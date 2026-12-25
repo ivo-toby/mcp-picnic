@@ -1029,13 +1029,112 @@ const deliveryInputSchema = z.object({
 
 toolRegistry.register({
   name: "picnic_get_delivery",
-  description: "Get details of a specific delivery",
-  inputSchema: deliveryInputSchema,
+  description:
+    "Get paginated delivery lines with totals, returns and issues on the first page. Prices are in cents.",
+  inputSchema: deliveryInputSchema.extend({
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional()
+      .describe("Order lines to skip (use pagination.nextOffset)"),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(50)
+      .optional()
+      .describe("Maximum lines per page (default 50)"),
+  }),
   handler: async (args) => {
     await ensureClientInitialized()
     const client = getPicnicClient()
     const delivery = await client.delivery.getDelivery(args.deliveryId)
-    return delivery
+    const { offset = 0, limit = 50 } = args
+    const { decorators } = delivery as typeof delivery & {
+      decorators?: {
+        type: string
+        issues?: {
+          article_id: string
+          quantity: number
+          price: number
+          reason?: { type: string }
+          resolution?: { type: string }
+        }[]
+      }[]
+    }
+    const summary =
+      offset === 0
+        ? {
+            orders: delivery.orders.map((order) => ({
+              orderId: order.id,
+              total_price: order.total_price,
+              checkout_total_price: order.checkout_total_price,
+              total_deposit: order.total_deposit,
+              total_savings: order.total_savings,
+              membership_savings: order.membership_savings,
+            })),
+            returned_containers: delivery.returned_containers?.map(({ type, quantity, price }) => ({
+              type,
+              quantity,
+              price,
+            })),
+            issues:
+              decorators
+                ?.find((d) => d.type === "ARTICLE_DELIVERY_ISSUES")
+                ?.issues?.map(({ article_id, quantity, price, reason, resolution }) => ({
+                  article_id,
+                  quantity,
+                  price,
+                  reason: reason?.type,
+                  resolution: resolution?.type,
+                })) ?? [],
+          }
+        : undefined
+    const all = delivery.orders.flatMap((order) =>
+      order.items.map((line) => {
+        const price =
+          line.decorators?.find((d) => d.type === "PRICE")?.display_price ?? line.display_price
+        const promo = line.decorators?.find((d) => d.type === "PROMO")?.text
+        return {
+          orderId: order.id,
+          price,
+          ...(price < line.display_price && {
+            original_price: line.display_price,
+            savings: line.display_price - price,
+          }),
+          ...(promo && { promo }),
+          items: line.items.map(({ id, name, unit_quantity, decorators }) => ({
+            id,
+            name,
+            unit_quantity,
+            quantity: decorators?.find((d) => d.type === "QUANTITY")?.quantity ?? 1,
+          })),
+        }
+      }),
+    )
+    const lines = all.slice(offset, offset + limit)
+    do {
+      const end = offset + lines.length
+      const page = JSON.stringify({
+        summary,
+        lines,
+        pagination: {
+          offset,
+          limit,
+          returned: lines.length,
+          total: all.length,
+          hasMore: end < all.length,
+          nextOffset: end < all.length ? end : null,
+        },
+      })
+      if (Buffer.byteLength(page) <= 11500) {
+        if (lines.length || offset >= all.length) return page
+        throw new Error("Order line at offset " + offset + " exceeds the page size")
+      }
+    } while (lines.pop())
+    throw new Error("Delivery summary exceeds the page size")
   },
 })
 
