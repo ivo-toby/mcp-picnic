@@ -276,7 +276,7 @@ export class StreamableHttpServer extends BaseTransportServer {
         ErrorUtils.logError(error, "MCP Request Handler")
         if (!res.headersSent) {
           const errorResponse = ErrorUtils.createSafeErrorResponse(error)
-          res.status(500).json({
+          res.status(ErrorUtils.isMCPError(error) ? error.statusCode : 500).json({
             jsonrpc: "2.0",
             error: errorResponse,
             id: null,
@@ -384,10 +384,7 @@ export class StreamableHttpServer extends BaseTransportServer {
           "Missing mcp-session-id header",
         )
       }
-      const transport = this.getTransport(sessionId)
-      if (!transport) {
-        throw new TransportError(ErrorCode.TRANSPORT_INVALID_SESSION, "Invalid session ID")
-      }
+      const transport = this.requireTransport(sessionId)
       this.refreshSessionTimeout(sessionId)
       await transport.handleRequest(req, res, req.body)
     }
@@ -403,11 +400,7 @@ export class StreamableHttpServer extends BaseTransportServer {
       throw new TransportError(ErrorCode.TRANSPORT_INVALID_SESSION, "Missing mcp-session-id header")
     }
 
-    const transport = this.getTransport(sessionId)
-    if (!transport) {
-      throw new TransportError(ErrorCode.TRANSPORT_INVALID_SESSION, "Invalid session ID")
-    }
-
+    const transport = this.requireTransport(sessionId)
     this.refreshSessionTimeout(sessionId)
     await transport.handleRequest(req, res)
   }
@@ -422,11 +415,7 @@ export class StreamableHttpServer extends BaseTransportServer {
       throw new TransportError(ErrorCode.TRANSPORT_INVALID_SESSION, "Missing mcp-session-id header")
     }
 
-    const transport = this.getTransport(sessionId)
-    if (!transport) {
-      throw new TransportError(ErrorCode.TRANSPORT_INVALID_SESSION, "Invalid session ID")
-    }
-
+    const transport = this.requireTransport(sessionId)
     await transport.handleRequest(req, res, req.body)
 
     this.cleanupSession(sessionId)
@@ -538,6 +527,18 @@ export class StreamableHttpServer extends BaseTransportServer {
   public getTransport(sessionId: string): StreamableHTTPServerTransport | undefined {
     // Own-property check so IDs like "constructor" don't resolve to Object.prototype members.
     return Object.hasOwn(this.transports, sessionId) ? this.transports[sessionId] : undefined
+  }
+
+  /**
+   * Transport of a live session. A session that timed out, was closed, or predates a restart is
+   * answered with 404, the status on which the MCP spec requires clients to start a new session.
+   */
+  private requireTransport(sessionId: string): StreamableHTTPServerTransport {
+    const transport = this.getTransport(sessionId)
+    if (!transport) {
+      throw new TransportError(ErrorCode.TRANSPORT_SESSION_EXPIRED, "Session not found")
+    }
+    return transport
   }
 
   public cleanupSession(sessionId: string): void {

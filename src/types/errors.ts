@@ -106,6 +106,8 @@ export class MCPError extends Error {
         return -32000 // Server error (timeout)
       case ErrorCode.TRANSPORT_RATE_LIMITED:
         return -32000 // Server error (rate limited)
+      case ErrorCode.TRANSPORT_SESSION_EXPIRED:
+        return -32001 // Session not found, same code as the MCP SDK
       case ErrorCode.RESOURCE_ACCESS_DENIED:
         return -32000 // Server error (access denied)
       default:
@@ -121,9 +123,11 @@ export class TransportError extends MCPError {
         ? 429
         : code === ErrorCode.TRANSPORT_INVALID_SESSION
           ? 400
-          : code === ErrorCode.TRANSPORT_TIMEOUT
-            ? 408
-            : 500
+          : code === ErrorCode.TRANSPORT_SESSION_EXPIRED
+            ? 404
+            : code === ErrorCode.TRANSPORT_TIMEOUT
+              ? 408
+              : 500
     super(code, message, statusCode, details)
     this.name = "TransportError"
   }
