@@ -425,6 +425,97 @@ describe("StreamableHttpServer", () => {
     })
   })
 
+  describe("session errors on /mcp", () => {
+    const send = (port: number, method: string, headers: Record<string, string> = {}) =>
+      new Promise<{ statusCode: number; body: any }>((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: "127.0.0.1",
+            port,
+            path: "/mcp",
+            method,
+            headers: { "Content-Type": "application/json", ...headers },
+          },
+          (response) => {
+            let data = ""
+            response.on("data", (chunk: string) => (data += chunk))
+            response.on("end", () => {
+              resolve({ statusCode: response.statusCode!, body: JSON.parse(data) })
+            })
+          },
+        )
+        req.on("error", reject)
+        req.end(
+          method === "POST"
+            ? JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+            : undefined,
+        )
+      })
+
+    const startServer = async (options: StreamableHttpServerOptions = {}) => {
+      vi.useRealTimers()
+      server = new StreamableHttpServer({ port: 0, enableRequestLogging: false, ...options })
+      await server.start()
+      // @ts-expect-error - private property access
+      return ((server.server as http.Server).address() as { port: number }).port
+    }
+
+    it.each(["POST", "GET", "DELETE"])(
+      "should answer %s with 404 when the session is unknown",
+      async (method) => {
+        const port = await startServer()
+
+        const res = await send(port, method, { "mcp-session-id": "unknown-session" })
+
+        expect(res.statusCode).toBe(404)
+        expect(res.body).toMatchObject({
+          jsonrpc: "2.0",
+          error: { code: -32001, message: "Session not found" },
+          id: null,
+        })
+      },
+    )
+
+    it.each(["POST", "GET", "DELETE"])(
+      "should answer %s with 400 when the session header is missing",
+      async (method) => {
+        const port = await startServer()
+
+        const res = await send(port, method)
+
+        expect(res.statusCode).toBe(400)
+        expect(res.body.error.message).toBe("Missing mcp-session-id header")
+      },
+    )
+
+    it("should answer with 404 once an idle session has timed out", async () => {
+      const port = await startServer({ sessionTimeoutMs: 20 })
+      // The SDK mock can't run a real initialize handshake, so register the session directly.
+      // @ts-expect-error - private property access
+      server.transports["test-session-id"] = { ...mockTransport, close: vi.fn() }
+      // @ts-expect-error - private method access
+      server.setupSessionTimeout("test-session-id")
+      expect(server.getActiveSessions()).toEqual(["test-session-id"])
+
+      await vi.waitFor(() => expect(server.getActiveSessions()).toEqual([]))
+
+      const res = await send(port, "POST", { "mcp-session-id": "test-session-id" })
+      expect(res.statusCode).toBe(404)
+    })
+
+    it("should still answer with 500 when handling a request fails unexpectedly", async () => {
+      const port = await startServer()
+      // @ts-expect-error - private property access
+      server.transports["test-session-id"] = {
+        ...mockTransport,
+        handleRequest: vi.fn().mockRejectedValue(new Error("boom")),
+      }
+
+      const res = await send(port, "POST", { "mcp-session-id": "test-session-id" })
+      expect(res.statusCode).toBe(500)
+    })
+  })
+
   it("should not resolve Object.prototype members as sessions", () => {
     server = new StreamableHttpServer({ port: 0, enableRequestLogging: false })
 

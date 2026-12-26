@@ -108,6 +108,7 @@ describe("MCPError", () => {
         { code: ErrorCode.PROMPT_NOT_FOUND, expected: -32601 },
         { code: ErrorCode.TOOL_EXECUTION_FAILED, expected: -32602 },
         { code: ErrorCode.TRANSPORT_TIMEOUT, expected: -32000 },
+        { code: ErrorCode.TRANSPORT_SESSION_EXPIRED, expected: -32001 },
         { code: ErrorCode.INTERNAL_ERROR, expected: -32603 },
       ]
 
@@ -124,6 +125,7 @@ describe("TransportError", () => {
     const testCases = [
       { code: ErrorCode.TRANSPORT_RATE_LIMITED, expectedStatus: 429 },
       { code: ErrorCode.TRANSPORT_INVALID_SESSION, expectedStatus: 400 },
+      { code: ErrorCode.TRANSPORT_SESSION_EXPIRED, expectedStatus: 404 },
       { code: ErrorCode.TRANSPORT_TIMEOUT, expectedStatus: 408 },
       { code: ErrorCode.TRANSPORT_CONNECTION_FAILED, expectedStatus: 500 },
     ]
